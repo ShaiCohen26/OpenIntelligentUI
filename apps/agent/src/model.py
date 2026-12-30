@@ -64,6 +64,11 @@ def request_model(fallback):
     from src.credentials import current_credentials
     credentials = current_credentials.get()
     if credentials is None:
+        # Unwrap to the server model. Streaming through the wrapper as well
+        # emits every chunk twice, which duplicates tool calls and corrupts
+        # their streamed JSON arguments.
+        if isinstance(fallback, CredentialScopedModel):
+            return fallback.fallback
         return fallback
     from langchain_openai import ChatOpenAI
     from openai import AsyncOpenAI, OpenAI, DefaultAsyncHttpxClient, DefaultHttpxClient

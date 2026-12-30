@@ -86,6 +86,28 @@ def test_request_model_and_jev_override_without_environment_mutation(monkeypatch
     assert request_model(sentinel) is sentinel
 
 
+def test_server_key_runs_stream_each_model_chunk_once():
+    # Regression: streaming through CredentialScopedModel and the provider model
+    # at once emitted every chunk twice, duplicating Anthropic tool calls.
+    from langchain.agents import create_agent
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+    from langchain_core.messages import AIMessage
+    from src.model import CredentialScopedModel, RequestModelMiddleware, request_model
+
+    server_model = GenericFakeChatModel(messages=iter([AIMessage(content='one two three')]))
+    wrapped = CredentialScopedModel(fallback=server_model)
+    assert request_model(wrapped) is server_model
+
+    agent = create_agent(model=wrapped, tools=[], middleware=[RequestModelMiddleware()])
+    async def exercise():
+        chunks = []
+        async for event in agent.astream_events({'messages': [('user', 'hi')]}, version='v2'):
+            if event['event'] == 'on_chat_model_stream':
+                chunks.append(event['data']['chunk'].content)
+        return chunks
+    assert ''.join(asyncio.run(exercise())) == 'one two three'
+
+
 def test_startup_without_credentials_uses_explicit_unconfigured_model(monkeypatch):
     from src.model import build_model
     monkeypatch.delenv('OPENAI_API_KEY', raising=False)
@@ -165,6 +187,23 @@ def test_main_starts_without_server_credentials(monkeypatch):
     environment = {k: v for k, v in os.environ.items() if k not in {'OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'TYPESAFE_API_KEY', 'LLM_MODEL'}}
     environment['PYTHON_DOTENV_DISABLED'] = '1'
     result = subprocess.run([sys.executable, '-c', "from fastapi.testclient import TestClient; from main import app; c=TestClient(app); assert c.get('/health').status_code == 200; r=c.post('/', json={}); assert r.status_code == 401; assert r.json()['code'] == 'credentials_required'"], env=environment, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(('environment', 'shared'), [
+    ({}, False),
+    ({'LLM_MODEL': 'claude-opus-4-6', 'ANTHROPIC_API_KEY': 'server-anthropic', 'TYPESAFE_API_KEY': 'server-jev'}, True),
+    ({'LLM_MODEL': 'claude-opus-4-6', 'ANTHROPIC_API_KEY': 'server-anthropic'}, False),
+    ({'LLM_MODEL': 'claude-opus-4-6', 'OPENAI_API_KEY': 'server-openai', 'TYPESAFE_API_KEY': 'server-jev'}, False),
+    ({'OPENAI_API_KEY': 'server-openai', 'TYPESAFE_API_KEY': 'server-jev'}, True),
+])
+def test_credentials_status_reports_only_a_boolean(environment, shared):
+    import subprocess
+    import sys
+    base = {k: v for k, v in os.environ.items() if k not in {'OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'TYPESAFE_API_KEY', 'LLM_MODEL'}}
+    base['PYTHON_DOTENV_DISABLED'] = '1'
+    script = f"from fastapi.testclient import TestClient; from main import app; r=TestClient(app).get('/credentials/status'); assert r.status_code == 200; assert r.json() == {{'shared': {shared}}}, r.json()"
+    result = subprocess.run([sys.executable, '-c', script], env={**base, **environment}, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
 
 
