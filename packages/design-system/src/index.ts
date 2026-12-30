@@ -4,6 +4,11 @@
 // ─── Theme Variables ─────────────────────────────────────────────────
 export const THEME_CSS = `
 :root {
+  /* Opt in to both schemes. Without this a frame is light-only, so in a dark
+     host the browser paints it an opaque white while the tokens below switch
+     to dark-mode text: pale text on white. */
+  color-scheme: light dark;
+
   --color-background-primary: #ffffff;
   --color-background-secondary: #f7f6f3;
   --color-background-tertiary: #efeee9;

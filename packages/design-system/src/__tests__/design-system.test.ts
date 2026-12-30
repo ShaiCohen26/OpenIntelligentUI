@@ -20,6 +20,12 @@ describe("THEME_CSS", () => {
   it("includes dark-mode overrides", () => {
     expect(THEME_CSS).toContain("@media (prefers-color-scheme: dark)");
   });
+
+  it("opts frames in to both color schemes", () => {
+    // A light-only frame gets an opaque white canvas inside a dark host,
+    // which leaves the dark-mode text tokens unreadable.
+    expect(THEME_CSS).toMatch(/:root\s*\{[^}]*color-scheme:\s*light dark;/);
+  });
 });
 
 describe("SVG_CLASSES_CSS", () => {
