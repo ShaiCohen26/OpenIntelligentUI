@@ -81,6 +81,31 @@ describe("memory-only provider keys", () => {
     expect(screen.getByLabelText("Jev API key")).toHaveValue("");
   });
 
+  it("allows chatting without browser keys when the server has its own", async () => {
+    vi.mocked(fetch).mockResolvedValue({ ok: true, json: async () => ({ shared: true }) } as Response);
+    function Status() {
+      const { canChat, hasKeys } = useProviderKeys();
+      return <output data-testid="status">{`${canChat}/${hasKeys}`}</output>;
+    }
+    render(<ProviderKeysProvider><Status /><Harness /></ProviderKeysProvider>);
+    await waitFor(() => expect(screen.getByTestId("status")).toHaveTextContent("true/false"));
+    expect(fetch).toHaveBeenCalledWith("/api/provider-keys", expect.objectContaining({ cache: "no-store" }));
+    fireEvent.click(screen.getByText("Open keys"));
+    expect(screen.getByRole("dialog")).toHaveAccessibleName("API keys");
+    expect(screen.getByText("The server’s keys are active.")).toBeInTheDocument();
+  });
+
+  it("keeps the key prompt when the server reports no keys", async () => {
+    vi.mocked(fetch).mockResolvedValue({ ok: true, json: async () => ({ shared: false }) } as Response);
+    function Status() {
+      const { canChat } = useProviderKeys();
+      return <output data-testid="status">{String(canChat)}</output>;
+    }
+    render(<ProviderKeysProvider><Status /></ProviderKeysProvider>);
+    await waitFor(() => expect(fetch).toHaveBeenCalled());
+    expect(screen.getByTestId("status")).toHaveTextContent("false");
+  });
+
   it("disables credential changes during a run", () => {
     setup(true);
     expect(screen.getByLabelText("OpenAI API key")).toBeDisabled();
@@ -91,8 +116,10 @@ describe("memory-only provider keys", () => {
   it("aborts pending validation when closed", async () => {
     vi.mocked(fetch).mockImplementation(() => new Promise(() => {}));
     setup(); enterKeys(); fireEvent.click(screen.getByText("Test connection"));
-    await waitFor(() => expect(fetch).toHaveBeenCalled());
-    const options = vi.mocked(fetch).mock.calls[0][1];
+    // The provider's own status check is a GET; the validation request is the POST.
+    const validation = () => vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === "POST");
+    await waitFor(() => expect(validation()).toBeDefined());
+    const options = validation()![1];
     expect(screen.getByText("Checking both providers…")).toBeInTheDocument();
     fireEvent.click(screen.getByText("Cancel"));
     expect(options?.signal?.aborted).toBe(true);

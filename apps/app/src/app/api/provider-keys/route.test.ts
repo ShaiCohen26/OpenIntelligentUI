@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { POST } from "./route";
+import { GET, POST } from "./route";
 
 const headers = { "x-openai-api-key": "openai-test-secret", "x-jev-api-key": "jev-test-secret" };
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
@@ -32,6 +32,21 @@ describe("provider key validation proxy", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ code: "jev_invalid" }, { status: 401 })));
     const response = await POST(new Request("http://localhost/api/provider-keys", { method: "POST", headers }));
     expect((await response.json()).error).toContain("Jev could not validate");
+  });
+  it("reports whether the agent has its own keys, as a boolean only", async () => {
+    vi.stubEnv("LANGGRAPH_DEPLOYMENT_URL", "agent:8123");
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ shared: true, extra: "ignored" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const response = await GET();
+    expect(fetchMock).toHaveBeenCalledWith("http://agent:8123/credentials/status", expect.objectContaining({ cache: "no-store", redirect: "error" }));
+    expect(await response.json()).toEqual({ shared: true });
+    expect(response.headers.get("cache-control")).toBe("no-store");
+  });
+  it("reports no shared keys when the agent is unreachable or says no", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("down")));
+    expect(await (await GET()).json()).toEqual({ shared: false });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ shared: "yes" })));
+    expect(await (await GET()).json()).toEqual({ shared: false });
   });
   it("does not expose fetch failures or credentials", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("headers: openai-test-secret")));

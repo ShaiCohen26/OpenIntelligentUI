@@ -11,6 +11,22 @@ const reply = (body: object, status: number) => Response.json(body, {
   status, headers: { "Cache-Control": "no-store" },
 });
 
+/** Reports whether the agent has its own keys, so the app can skip the key prompt. */
+export async function GET() {
+  try {
+    const base = normalizeLanggraphUrl(process.env.LANGGRAPH_DEPLOYMENT_URL);
+    const response = await fetch(`${base.replace(/\/$/, "")}/credentials/status`, {
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(5_000),
+    });
+    const data = await response.json();
+    return reply({ shared: response.ok && data?.shared === true }, 200);
+  } catch {
+    return reply({ shared: false }, 200);
+  }
+}
+
 export async function POST(request: Request) {
   let credentials;
   try {
